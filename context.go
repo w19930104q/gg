@@ -75,6 +75,8 @@ type Context struct {
 	fillRule      FillRule
 	fontFace      font.Face
 	fontHeight    float64
+	fontAscent    float64
+	fontDescent   float64
 	matrix        Matrix
 	stack         []*Context
 }
@@ -108,6 +110,8 @@ func NewContextForRGBA(im *image.RGBA) *Context {
 		fillRule:      FillRuleWinding,
 		fontFace:      basicfont.Face7x13,
 		fontHeight:    13,
+		fontAscent:    13,
+		fontDescent:   0,
 		matrix:        Identity(),
 	}
 }
@@ -691,20 +695,30 @@ func (dc *Context) DrawImageAnchored(im image.Image, x, y int, ax, ay float64) {
 
 func (dc *Context) SetFontFace(fontFace font.Face) {
 	dc.fontFace = fontFace
-	dc.fontHeight = float64(fontFace.Metrics().Height) / 64
+	m := fontFace.Metrics()
+	dc.fontHeight = float64(m.Height) / 64
+	dc.fontAscent = float64(m.Ascent) / 64
+	dc.fontDescent = float64(m.Descent) / 64
 }
 
 func (dc *Context) LoadFontFace(path string, points float64) error {
 	face, err := LoadFontFace(path, points)
 	if err == nil {
-		dc.fontFace = face
-		dc.fontHeight = points * 72 / 96
+		dc.SetFontFace(face)
 	}
 	return err
 }
 
 func (dc *Context) FontHeight() float64 {
 	return dc.fontHeight
+}
+
+func (dc *Context) FontAscent() float64 {
+	return dc.fontAscent
+}
+
+func (dc *Context) FontDescent() float64 {
+	return dc.fontDescent
 }
 
 func (dc *Context) drawString(im *image.RGBA, s string, x, y float64) {
@@ -752,7 +766,7 @@ func (dc *Context) DrawString(s string, x, y float64) {
 func (dc *Context) DrawStringAnchored(s string, x, y, ax, ay float64) {
 	w, h := dc.MeasureString(s)
 	x -= ax * w
-	y += ay * h
+	y += dc.fontAscent - ay*h
 	if dc.mask == nil {
 		dc.drawString(dc.im, s, x, y)
 	} else {
@@ -768,9 +782,11 @@ func (dc *Context) DrawStringAnchored(s string, x, y, ax, ay float64) {
 func (dc *Context) DrawStringWrapped(s string, x, y, ax, ay, width, lineSpacing float64, align Align) {
 	lines := dc.WordWrap(s, width)
 
+	vh := dc.fontAscent + dc.fontDescent
+
 	// sync h formula with MeasureMultilineString
-	h := float64(len(lines)) * dc.fontHeight * lineSpacing
-	h -= (lineSpacing - 1) * dc.fontHeight
+	h := float64(len(lines)) * vh * lineSpacing
+	h -= (lineSpacing - 1) * vh
 
 	x -= ax * width
 	y -= ay * h
@@ -784,19 +800,21 @@ func (dc *Context) DrawStringWrapped(s string, x, y, ax, ay, width, lineSpacing 
 		ax = 1
 		x += width
 	}
-	ay = 1
+	ay = 0
 	for _, line := range lines {
 		dc.DrawStringAnchored(line, x, y, ax, ay)
-		y += dc.fontHeight * lineSpacing
+		y += vh * lineSpacing
 	}
 }
 
 func (dc *Context) MeasureMultilineString(s string, lineSpacing float64) (width, height float64) {
 	lines := strings.Split(s, "\n")
 
+	vh := dc.fontAscent + dc.fontDescent
+
 	// sync h formula with DrawStringWrapped
-	height = float64(len(lines)) * dc.fontHeight * lineSpacing
-	height -= (lineSpacing - 1) * dc.fontHeight
+	height = float64(len(lines)) * vh * lineSpacing
+	height -= (lineSpacing - 1) * vh
 
 	d := &font.Drawer{
 		Face: dc.fontFace,
@@ -821,7 +839,7 @@ func (dc *Context) MeasureString(s string) (w, h float64) {
 		Face: dc.fontFace,
 	}
 	a := d.MeasureString(s)
-	return float64(a >> 6), dc.fontHeight
+	return float64(a >> 6), dc.fontAscent + dc.fontDescent
 }
 
 // WordWrap wraps the specified string to the given max width and current
