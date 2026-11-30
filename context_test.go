@@ -4,6 +4,7 @@ import (
 	"crypto/md5"
 	"flag"
 	"fmt"
+	"image"
 	"image/color"
 	"math/rand"
 	"testing"
@@ -319,5 +320,101 @@ func BenchmarkCircles(b *testing.B) {
 			dc.SetRGB(1, 1, 1)
 		}
 		dc.Fill()
+	}
+}
+
+func TestSurfacePatternSubImage(t *testing.T) {
+	// Build an atlas with distinct colored regions to detect leaks
+	atlas := image.NewRGBA(image.Rect(0, 0, 200, 200))
+	for y := 0; y < 200; y++ {
+		for x := 0; x < 200; x++ {
+			switch {
+			case y < 17:
+				atlas.Set(x, y, color.RGBA{255, 255, 0, 255}) // yellow above
+			case y >= 53:
+				atlas.Set(x, y, color.RGBA{255, 0, 255, 255}) // magenta below
+			case x < 41:
+				atlas.Set(x, y, color.RGBA{255, 0, 0, 255}) // red left
+			case x >= 91:
+				atlas.Set(x, y, color.RGBA{0, 0, 255, 255}) // blue right
+			default:
+				atlas.Set(x, y, color.RGBA{0, 255, 0, 255}) // green sticker
+			}
+		}
+	}
+
+	// Sub-image: 50x36 sticker cropped from atlas middle
+	subImg := atlas.SubImage(image.Rect(41, 17, 91, 53))
+
+	// RepeatX: tile horizontally, keep vertical within sub-image
+	pattern := NewSurfacePattern(subImg, RepeatX)
+	dc := NewContext(160, 36)
+	dc.SetFillStyle(pattern)
+	dc.DrawRectangle(0, 0, 160, 36)
+	dc.Fill()
+
+	// Verify three key positions: tile start, seam, right overflow
+	checkGreen := func(t *testing.T, name string, c color.Color) {
+		t.Helper()
+		r, g, b, a := c.RGBA()
+		if r>>8 != 0 || g>>8 != 255 || b>>8 != 0 || a>>8 != 255 {
+			t.Errorf("%s: expected green (0,255,0,255), got %v", name, c)
+		}
+	}
+
+	checkGreen(t, "tile start (0,0)", dc.Image().At(0, 0))
+	checkGreen(t, "seam (50,0)", dc.Image().At(50, 0))
+	checkGreen(t, "right overflow (150,0)", dc.Image().At(150, 0))
+
+	// Verify all 160x36 pixels stay within the sub-image (no atlas leaks)
+	for y := 0; y < 36; y++ {
+		for x := 0; x < 160; x++ {
+			c := dc.Image().At(x, y)
+			r, g, b, _ := c.RGBA()
+			if r>>8 != 0 || g>>8 != 255 || b>>8 != 0 {
+				t.Errorf("color leak at (%d,%d): R=%d G=%d B=%d", x, y, r>>8, g>>8, b>>8)
+				return
+			}
+		}
+	}
+
+	// Verify vertical boundary: y >= sub-image height returns transparent
+	if _, _, _, a := pattern.ColorAt(0, 36).RGBA(); a>>8 != 0 {
+		t.Error("RepeatX: y=36 should be transparent")
+	}
+}
+
+func TestDrawImageSubImage(t *testing.T) {
+	atlas := image.NewRGBA(image.Rect(0, 0, 200, 200))
+	for y := 0; y < 200; y++ {
+		for x := 0; x < 200; x++ {
+			if x >= 41 && x < 91 && y >= 17 && y < 53 {
+				atlas.Set(x, y, color.RGBA{0, 255, 0, 255})
+			}
+		}
+	}
+	subImg := atlas.SubImage(image.Rect(41, 17, 91, 53))
+
+	dc := NewContext(100, 50)
+	dc.DrawImage(subImg, 0, 0)
+
+	// Sub-image should render at (0,0), not at its atlas offset (41,17)
+	r, g, b, a := dc.Image().At(0, 0).RGBA()
+	if r>>8 != 0 || g>>8 != 255 || b>>8 != 0 || a>>8 != 255 {
+		t.Errorf("DrawImage sub-image at (0,0): expected green, got R=%d G=%d B=%d A=%d", r>>8, g>>8, b>>8, a>>8)
+	}
+
+	// Regular image (no sub-image offset) should still work
+	regular := image.NewRGBA(image.Rect(0, 0, 50, 36))
+	for y := 0; y < 36; y++ {
+		for x := 0; x < 50; x++ {
+			regular.Set(x, y, color.RGBA{255, 0, 0, 255})
+		}
+	}
+	dc2 := NewContext(100, 50)
+	dc2.DrawImage(regular, 0, 0)
+	r2, g2, b2, _ := dc2.Image().At(0, 0).RGBA()
+	if r2>>8 != 255 || g2>>8 != 0 || b2>>8 != 0 {
+		t.Error("regular DrawImage regression: expected red at (0,0)")
 	}
 }
