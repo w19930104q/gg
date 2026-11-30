@@ -271,6 +271,93 @@ func TestLinearGradient(t *testing.T) {
 	checkHash(t, dc, "75eb9385c1219b1d5bb6f4c961802c7a")
 }
 
+func TestLinearGradientReverseEndpoints(t *testing.T) {
+	const W = 200
+	const H = 60
+	const stripH = 20
+
+	// Combined image: 3 strips stacked vertically
+	// Strip 0: Forward gradient (dark->light, left->right)
+	// Strip 1: Reverse gradient (light->dark, left->right)
+	// Strip 2: Narrow clip of reverse gradient
+	dc := NewContext(W, H)
+
+	// --- Strip 0: forward gradient ---
+	g0 := NewLinearGradient(20, 40, 180, 40)
+	g0.AddColorStop(0, color.RGBA{0, 0, 0, 255})
+	g0.AddColorStop(1, color.RGBA{255, 255, 255, 255})
+	dc.SetFillStyle(g0)
+	dc.DrawRectangle(0, 0, W, stripH)
+	dc.Fill()
+
+	// --- Strip 1: reverse endpoints ---
+	g1 := NewLinearGradient(20, 40, 180, 40)
+	g1.AddColorStop(0, color.RGBA{0, 0, 0, 255})
+	g1.AddColorStop(1, color.RGBA{255, 255, 255, 255})
+	g1.ReverseEndpoints()
+	dc.SetFillStyle(g1)
+	dc.DrawRectangle(0, stripH, W, stripH)
+	dc.Fill()
+
+	// --- Strip 2: reverse endpoints with narrow clip ---
+	g2 := NewLinearGradient(20, 40, 180, 40)
+	g2.AddColorStop(0, color.RGBA{0, 0, 0, 255})
+	g2.AddColorStop(1, color.RGBA{255, 255, 255, 255})
+	g2.ReverseEndpoints()
+	dc.SetFillStyle(g2)
+	// Clip to middle portion: x=30..170, y covers strip 2
+	dc.DrawRectangle(30, stripH*2, 140, stripH)
+	dc.Clip()
+	dc.DrawRectangle(0, stripH*2, W, stripH)
+	dc.Fill()
+	dc.ResetClip()
+
+	saveImage(dc, "TestLinearGradientReverseEndpoints")
+
+	// Verify center row pixels for each strip (y = 10, 30, 50)
+	type pixelCheck struct {
+		strip    int
+		y        int
+		label    string
+	}
+	for _, pc := range []pixelCheck{
+		{0, 10, "forward"},
+		{1, 30, "reverse"},
+		{2, 50, "narrow-clip"},
+	} {
+		// Check pixels at key positions
+		for _, x := range []int{20, 30, 50, 100, 150, 170, 180} {
+			r, g, b, a := dc.im.At(x, pc.y).RGBA()
+			t.Logf("%s x=%3d: RGBA=(%5d, %5d, %5d, %5d)",
+				pc.label, x, r>>8, g>>8, b>>8, a>>8)
+		}
+	}
+
+	// Forward: at x=30 should be dark (near 0), at x=170 should be light (near 255)
+	r0, _, _, _ := dc.im.At(30, 10).RGBA()
+	r1, _, _, _ := dc.im.At(170, 10).RGBA()
+	if r0 >= r1 {
+		t.Errorf("forward gradient: left pixel (%d) should be darker than right pixel (%d)", r0>>8, r1>>8)
+	}
+
+	// Reverse: at x=30 should be light (near 255), at x=170 should be dark (near 0)
+	r0r, _, _, _ := dc.im.At(30, 30).RGBA()
+	r1r, _, _, _ := dc.im.At(170, 30).RGBA()
+	if r0r <= r1r {
+		t.Errorf("reverse gradient: left pixel (%d) should be lighter than right pixel (%d)", r0r>>8, r1r>>8)
+	}
+
+	// Narrow clip: at x=30 should be light (reversed), at x=170 should be dark (reversed)
+	// But at x=20 (outside clip) should be transparent/black
+	rn0, _, _, _ := dc.im.At(30, 50).RGBA()
+	rn1, _, _, _ := dc.im.At(170, 50).RGBA()
+	rout, _, _, aout := dc.im.At(20, 50).RGBA()
+	if rn0 <= rn1 {
+		t.Errorf("narrow-clip gradient: left pixel (%d) should be lighter than right pixel (%d)", rn0>>8, rn1>>8)
+	}
+	t.Logf("narrow-clip inside: left=%d right=%d | outside(a=%d): r=%d", rn0>>8, rn1>>8, aout>>8, rout>>8)
+}
+
 func TestRadialGradient(t *testing.T) {
 	dc := NewContext(100, 100)
 	g := NewRadialGradient(30, 50, 0, 70, 50, 50)

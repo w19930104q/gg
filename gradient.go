@@ -31,6 +31,7 @@ func (s stops) Swap(i, j int) {
 type Gradient interface {
 	Pattern
 	AddColorStop(offset float64, color color.Color)
+	ReverseEndpoints()
 }
 
 // Linear Gradient
@@ -82,6 +83,10 @@ func NewLinearGradient(x0, y0, x1, y1 float64) Gradient {
 		x1: x1, y1: y1,
 	}
 	return g
+}
+
+func (g *linearGradient) ReverseEndpoints() {
+	g.x0, g.y0, g.x1, g.y1 = g.x1, g.y1, g.x0, g.y0
 }
 
 // Radial Gradient
@@ -164,6 +169,16 @@ func NewRadialGradient(x0, y0, r0, x1, y1, r1 float64) Gradient {
 	return g
 }
 
+func (g *radialGradient) ReverseEndpoints() {
+	g.c0, g.c1 = g.c1, g.c0
+	g.cd = circle{g.c1.x - g.c0.x, g.c1.y - g.c0.y, g.c1.r - g.c0.r}
+	g.a = dot3(g.cd.x, g.cd.y, -g.cd.r, g.cd.x, g.cd.y, g.cd.r)
+	g.inva = 0
+	if g.a != 0 {
+		g.inva = 1.0 / g.a
+	}
+}
+
 // Conic Gradient
 type conicGradient struct {
 	cx, cy   float64
@@ -195,6 +210,10 @@ func NewConicGradient(cx, cy, deg float64) Gradient {
 		rotation: normalizeAngle(deg) / 360,
 	}
 	return g
+}
+
+func (g *conicGradient) ReverseEndpoints() {
+	g.rotation = math.Mod(g.rotation+0.5, 1.0)
 }
 
 func normalizeAngle(t float64) float64 {
