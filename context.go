@@ -559,6 +559,43 @@ func (dc *Context) Clear() {
 	draw.Draw(dc.im, dc.im.Bounds(), src, image.ZP, draw.Src)
 }
 
+// ApplyMask clears every pixel where the current clipping mask has zero alpha,
+// retroactively restricting already-drawn content to the clip region.
+// Pixels whose mask alpha is non-zero are left unchanged.
+func (dc *Context) ApplyMask() {
+	if dc.mask == nil {
+		return
+	}
+	b := dc.im.Bounds()
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		i := (y-b.Min.Y)*dc.im.Stride
+		for x := b.Min.X; x < b.Max.X; x++ {
+			if dc.mask.AlphaAt(x, y).A == 0 {
+				dc.im.Pix[i+0] = 0
+				dc.im.Pix[i+1] = 0
+				dc.im.Pix[i+2] = 0
+				dc.im.Pix[i+3] = 0
+			}
+			i += 4
+		}
+	}
+}
+
+// ClipRect creates an axis-aligned rectangular clip in pixel coordinates,
+// ignoring the current transformation matrix. This is equivalent to:
+//
+//	Push(); Identity(); DrawRectangle(x, y, w, h); Clip(); Pop()
+//
+// The clip only affects subsequent drawing. To also mask the current content
+// call ApplyMask after ClipRect.
+func (dc *Context) ClipRect(x, y, w, h float64) {
+	dc.Push()
+	dc.Identity()
+	dc.DrawRectangle(x, y, w, h)
+	dc.Clip()
+	dc.Pop()
+}
+
 // SetPixel sets the color of the specified pixel using the current color.
 func (dc *Context) SetPixel(x, y int) {
 	dc.im.Set(x, y, dc.color)
