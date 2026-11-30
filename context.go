@@ -904,6 +904,11 @@ func (dc *Context) InvertY() {
 // can be nested.
 func (dc *Context) Push() {
 	x := *dc
+	if dc.mask != nil {
+		maskCopy := image.NewAlpha(dc.mask.Bounds())
+		copy(maskCopy.Pix, dc.mask.Pix)
+		x.mask = maskCopy
+	}
 	dc.stack = append(dc.stack, &x)
 }
 
